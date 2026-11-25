@@ -552,12 +552,13 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FIX_C0_DESC] = "Fills the driver-reserved constant bank c0 (storage sizes, dispatch size, point size, base instance) instead of reading zeros.",
     [UI_MENU_FIX_ZERO] = "Zero new GPU memory",
     [UI_MENU_FIX_ZERO_DESC] = "New GPU memory pools start zero-filled, as Switch memory does.",
-    [UI_MENU_DLAA_EFFECTS_AFTER] = "Fog and particles after DLAA",
-    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "With DLAA, fog, dust and other particles are drawn over the picture DLSS has"
-                                        " already smoothed, as the game draws them without DLSS: small particles in "
-                                        "fog (shrines) no longer vanish or leave trails. Off: DLSS also processes "
-                                        "these effects, as before. DLAA mode only; the upscaling DLSS modes always "
-                                        "process them. Applies at once.",
+    [UI_MENU_DLAA_EFFECTS_AFTER] = "Particles after DLAA",
+    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "With DLAA, dust and other particles are drawn over the picture DLSS has "
+                                        "already smoothed, as the game draws them without DLSS: small particles in "
+                                        "fog (shrines) no longer vanish or leave trails. The fog and the clouds still "
+                                        "go through DLSS, so distant edges against the sky stay clean. Off: DLSS also "
+                                        "processes the particles, as before. DLAA mode only; the upscaling DLSS modes "
+                                        "always process them. Applies at once.",
     [UI_MENU_DLSS_FIXED_EXPOSURE] = "Fixed DLSS exposure",
     [UI_MENU_DLSS_FIXED_EXPOSURE_DESC] = "DLSS takes the brightness of the game's picture as it is instead of "
                                          "estimating the exposure from each frame: in dark scenes (the Depths) large "
@@ -1202,12 +1203,13 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FIX_C0_DESC] = "Заполняет зарезервированный драйвером банк констант c0 (размеры хранилищ, размер запуска, размер точки, базовый экземпляр) вместо чтения нулей.",
     [UI_MENU_FIX_ZERO] = "Обнулять новую память GPU",
     [UI_MENU_FIX_ZERO_DESC] = "Новые пулы памяти GPU заполняются нулями, как память Switch.",
-    [UI_MENU_DLAA_EFFECTS_AFTER] = "Туман и частицы после DLAA",
-    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "С DLAA туман, пыль и другие частицы рисуются поверх картинки, уже сглаженной"
-                                        " DLSS, как игра рисует их без DLSS: мелкие частицы в тумане (святилища) "
-                                        "больше не пропадают и не оставляют шлейфов. Выкл.: DLSS обрабатывает и эти "
-                                        "эффекты, как раньше. Только в режиме DLAA; режимы DLSS с повышением "
-                                        "разрешения обрабатывают их всегда. Применяется сразу.",
+    [UI_MENU_DLAA_EFFECTS_AFTER] = "Частицы после DLAA",
+    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "С DLAA пыль и другие частицы рисуются поверх картинки, уже сглаженной DLSS, "
+                                        "как игра рисует их без DLSS: мелкие частицы в тумане (святилища) больше не "
+                                        "пропадают и не оставляют шлейфов. Туман и облака по-прежнему проходят через "
+                                        "DLSS, поэтому далёкие края на фоне неба остаются чистыми. Выкл.: DLSS "
+                                        "обрабатывает и частицы, как раньше. Только в режиме DLAA; режимы DLSS с "
+                                        "повышением разрешения обрабатывают их всегда. Применяется сразу.",
     [UI_MENU_DLSS_FIXED_EXPOSURE] = "Фиксированная экспозиция DLSS",
     [UI_MENU_DLSS_FIXED_EXPOSURE_DESC] = "DLSS берёт яркость картинки игры как есть, а не оценивает экспозицию по "
                                          "каждому кадру: в тёмных сценах (Глубины) большие участки в тумане больше не "
@@ -1657,12 +1659,14 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_FIX_C0_DESC] = "Preenche o banco de constantes c0 reservado ao driver (tamanhos de armazenamento, tamanho do dispatch, tamanho do ponto, instância base) em vez de ler zeros.",
     [UI_MENU_FIX_ZERO] = "Zerar memória nova da GPU",
     [UI_MENU_FIX_ZERO_DESC] = "Novos pools de memória da GPU começam zerados, como a memória do Switch.",
-    [UI_MENU_DLAA_EFFECTS_AFTER] = "Névoa e partículas após o DLAA",
-    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "Com DLAA, a névoa, a poeira e outras partículas são desenhadas sobre a "
-                                        "imagem já suavizada pelo DLSS, como o jogo as desenha sem DLSS: partículas "
-                                        "pequenas na névoa (santuários) não somem mais nem deixam rastros. Desligado:"
-                                        " o DLSS também processa esses efeitos, como antes. Só no modo DLAA; os modos"
-                                        " de DLSS que aumentam a resolução sempre os processam. Aplica-se na hora.",
+    [UI_MENU_DLAA_EFFECTS_AFTER] = "Partículas após o DLAA",
+    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "Com DLAA, a poeira e outras partículas são desenhadas sobre a imagem já "
+                                        "suavizada pelo DLSS, como o jogo as desenha sem DLSS: partículas pequenas na "
+                                        "névoa (santuários) não somem mais nem deixam rastros. A névoa e as nuvens "
+                                        "continuam passando pelo DLSS, então as bordas distantes contra o céu ficam "
+                                        "limpas. Desligado: o DLSS também processa as partículas, como antes. Só no "
+                                        "modo DLAA; os modos de DLSS que aumentam a resolução sempre as processam. "
+                                        "Aplica-se na hora.",
     [UI_MENU_DLSS_FIXED_EXPOSURE] = "Exposição fixa do DLSS",
     [UI_MENU_DLSS_FIXED_EXPOSURE_DESC] = "O DLSS usa o brilho da imagem do jogo como ele é, em vez de estimar a "
                                          "exposição a cada quadro: em cenas escuras (as Profundezas), grandes áreas com "
@@ -2457,10 +2461,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                             "基础实例），而不是读取零值。",
     [UI_MENU_FIX_ZERO] = "清零新的 GPU 内存",
     [UI_MENU_FIX_ZERO_DESC] = "新的 GPU 内存池初始内容为零，与 Switch 内存一致。",
-    [UI_MENU_DLAA_EFFECTS_AFTER] = "DLAA 之后绘制雾和粒子",
-    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "开启 DLAA 时，雾、灰尘和其他粒子绘制在 DLSS 已平滑的画面之上，与游戏不用 DLSS 时的"
-                                        "绘制方式相同：雾中的细小粒子（神庙中）不再消失，也不再留下拖影。关闭：DLSS 也处理这些效果，与以"
-                                        "前相同。仅用于 DLAA 模式；提升分辨率的 DLSS 模式始终处理它们。立即生效。",
+    [UI_MENU_DLAA_EFFECTS_AFTER] = "DLAA 之后绘制粒子",
+    [UI_MENU_DLAA_EFFECTS_AFTER_DESC] = "开启 DLAA 时，灰尘和其他粒子绘制在 DLSS 已平滑的画面之上，与游戏不用 DLSS "
+                                        "时的绘制方式相同：雾中的细小粒子（神庙中）不再消失，也不再留下拖影。雾和云仍由 DLSS 处理，因此远处与天空相接的边缘保持干净。关闭：DLSS "
+                                        "也处理这些粒子，与以前相同。仅用于 DLAA 模式；提升分辨率的 DLSS 模式始终处理它们。立即生效。",
     [UI_MENU_DLSS_FIXED_EXPOSURE] = "固定 DLSS 曝光",
     [UI_MENU_DLSS_FIXED_EXPOSURE_DESC] = "DLSS 直接使用游戏画面的亮度，而不是逐帧自行估算曝光：在暗场景（地底）中，"
                                          "镜头移动时大片雾中区域不再忽暗忽亮一帧。关闭：DLSS 自行估算曝光，与以前相同。立即生效。",

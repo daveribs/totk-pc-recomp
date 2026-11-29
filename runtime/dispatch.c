@@ -55,7 +55,7 @@ void rt_fatal(const char *fmt, ...) {
     kern_free_cores_note();
     fflush(stdout);
     fflush(stderr);
-    _Exit(70);
+    plat_exit(70);   // through plat_exit's hook (frame_gen = dlssg: Streamline stays loaded, vk_dlssg_exit)
 }
 
 static const RtModule *module_at(uint64_t pc) {

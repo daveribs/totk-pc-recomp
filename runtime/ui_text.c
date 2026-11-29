@@ -205,6 +205,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FRAME_QUEUE_DESC] = "The game starts a frame while the previous one waits for its turn on screen: far fewer "
                                  "dropped frames at the limit, up to one frame more input delay. Applies at once.",
     [UI_MENU_FRAME_GEN] = "Frame generation", [UI_MENU_FRAME_GEN_OFF] = "Off", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3", [UI_MENU_FRAME_GEN_DLSSG] = "NVIDIA DLSS-G (restart)",
+    [UI_MENU_DLSSG_MULTIPLIER] = "DLSS-G multiplier",
+    [UI_MENU_DLSSG_MULTIPLIER_DESC] = "Output frames per rendered frame. RTX 50-series cards can use up to 6x when supported by the installed driver and Streamline runtime.",
     [UI_MENU_FRAME_GEN_DESC] = "A generated picture between each two the game draws: twice the pictures on screen, the "
                                "game at half the frame limit and the controls about half a frame later. For displays "
                                "of 120 Hz and more. Not with DLSS or HDR. Applies at once.",
@@ -853,6 +855,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FRAME_QUEUE_DESC] = "Игра начинает кадр, пока предыдущий ждёт показа: намного меньше пропущенных кадров на "
                                  "лимите, задержка ввода больше не более чем на кадр. Применяется сразу.",
     [UI_MENU_FRAME_GEN] = "Генерация кадров", [UI_MENU_FRAME_GEN_OFF] = "Выкл.", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3",
+    [UI_MENU_DLSSG_MULTIPLIER] = "Множитель DLSS-G",
+    [UI_MENU_DLSSG_MULTIPLIER_DESC] = "Число выходных кадров на один отрисованный. Видеокарты RTX 50 могут использовать до 6×, если это поддерживают драйвер и Streamline.",
     [UI_MENU_FRAME_GEN_DESC] = "Сгенерированный кадр между каждыми двумя, что рисует игра: на экране вдвое больше "
                                "кадров, игра идёт на половине лимита, управление отвечает примерно на полкадра позже. "
                                "Для мониторов от 120 Гц. Не работает с DLSS и HDR. Применяется сразу.",
@@ -1445,6 +1449,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_FRAME_QUEUE_DESC] = "O jogo começa um quadro enquanto o anterior espera a vez de aparecer: muito menos quadros "
                                  "perdidos no limite, com até um quadro a mais de atraso na entrada. Vale na hora.",
     [UI_MENU_FRAME_GEN] = "Geração de quadros", [UI_MENU_FRAME_GEN_OFF] = "Desligado", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3",
+    [UI_MENU_DLSSG_MULTIPLIER] = "Multiplicador do DLSS-G",
+    [UI_MENU_DLSSG_MULTIPLIER_DESC] = "Quadros de saída por quadro renderizado. Placas RTX série 50 podem usar até 6x se o driver e o Streamline oferecerem suporte.",
     [UI_MENU_FRAME_GEN_DESC] = "Um quadro gerado entre cada dois que o jogo desenha: o dobro de quadros na tela, o "
                                "jogo na metade do limite e os controles cerca de meio quadro mais tarde. Para telas de "
                                "120 Hz ou mais. Não funciona com DLSS nem HDR. Vale na hora.",
@@ -2167,6 +2173,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FRAME_QUEUE] = "帧队列",
     [UI_MENU_FRAME_QUEUE_DESC] = "前一帧等待显示时游戏就开始绘制下一帧：在帧率上限下掉帧大幅减少，输入延迟最多增加一帧。立即生效。",
     [UI_MENU_FRAME_GEN] = "帧生成", [UI_MENU_FRAME_GEN_OFF] = "关", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3",
+    [UI_MENU_DLSSG_MULTIPLIER] = "DLSS-G 倍率",
+    [UI_MENU_DLSSG_MULTIPLIER_DESC] = "每个渲染帧对应的输出帧数。如果驱动程序和 Streamline 支持，RTX 50 系列显卡最高可用 6 倍。",
     [UI_MENU_FRAME_GEN_DESC] = "在游戏绘制的每两帧之间插入一帧生成画面：屏幕上的帧数翻倍，游戏以帧率上限的一半运行，操作响应约晚半帧。适合 120 Hz 及以上的显示器。不能与 DLSS 或 HDR 同时使用。立即生效。",
     [UI_MENU_REALTIME] = "游戏速度跟随时钟",
     [UI_MENU_REALTIME_DESC] = "按真实时间推进游戏，帧率低时游戏速度也不会变慢。",

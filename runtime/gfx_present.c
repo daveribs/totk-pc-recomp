@@ -439,11 +439,18 @@ void vk_reflex_marker(int marker, uint64_t pid) {
 
 void vk_reflex_sleep(void) {
     if (vk_dlssg_available()) {   // Streamline's Reflex sleep, for the frame about to begin (vk_reflex_frame_begin)
+        static uint64_t last_frame_start;
+        uint64_t period = vk_dlssg_frame_period_ns();
+        if (period && last_frame_start) {
+            uint64_t now = kern_now_ns(), deadline = last_frame_start + period;
+            if (now < deadline) plat_sleep_ns(deadline - now);
+        }
         // slReflexSleep calls vkLatencySleepNV on the swapchain and waits for its semaphore before it returns. Keep
         // both parts under the swapchain lock so acquire and present cannot use the swapchain at the same time.
         plat_rmutex_lock(&g_pl);
         vk_dlssg_sleep(__atomic_load_n(&g_reflex_frame_next, __ATOMIC_RELAXED) + 1);
         plat_rmutex_unlock(&g_pl);
+        last_frame_start = period ? kern_now_ns() : 0;
         return;
     }
     VkCtx *c = vk_ctx();

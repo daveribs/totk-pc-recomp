@@ -77,7 +77,8 @@ int vk_dlssg_hudless_capture(VkCommandBuffer cb, uint64_t frame_id, VkImage src,
 // 2. gfx_present.c present_image, the present thread recording the blit of frame frame_id, which shows a w x h picture
 //    in fmt: frame_id's copy in fmt (the 8-bit window texture's picture is sRGB-encoded as the game's copy encodes it),
 //    or 0 when that frame has none (a loading screen, a menu, a size change).
-int vk_dlssg_hudless_source(VkCommandBuffer cb, uint64_t frame_id, VkFormat fmt, uint32_t w, uint32_t h, VkImage *img);
+int vk_dlssg_hudless_source(VkCommandBuffer cb, uint64_t frame_id, VkFormat fmt, uint32_t w, uint32_t h, VkImage *img,
+                            VkFormat *source_format);   // *source_format: the copy's own format (a float window: the scene's)
 // 3. The back buffer's twin (w x h in fmt, TRANSFER_DST_OPTIMAL, old content dropped) the present makes the picture
 //    from 2 into as it makes the back buffer; VK_NULL_HANDLE without memory.
 VkImage vk_dlssg_hudless_target(VkCommandBuffer cb, uint32_t w, uint32_t h, VkFormat fmt);

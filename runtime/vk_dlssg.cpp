@@ -744,8 +744,9 @@ static int is_8bit(VkFormat f) {
 }
 
 extern "C" int vk_dlssg_hudless_source(VkCommandBuffer cb, uint64_t id, VkFormat fmt, uint32_t w, uint32_t h,
-                                       VkImage *img) {
+                                       VkImage *img, VkFormat *source_format) {
     *img = VK_NULL_HANDLE;
+    *source_format = fmt;
     if (!vk_dlssg_available() || !id) return 0;
     int k = -1;
     for (int i = 0; i < 2; i++)
@@ -754,6 +755,10 @@ extern "C" int vk_dlssg_hudless_source(VkCommandBuffer cb, uint64_t id, VkFormat
     const HlImg *m = &HL.cap[k];
     if (m->w != w || m->h != h) return 0;
     if (m->fmt == fmt) return *img = m->img, 1;   // the float picture (HDR10's present reads the game's float picture)
+    // A float window (HDR's RGBA16F backing) over the game's packed float scene: both carry linear colour, so the
+    // present's steps take the copy in its own format.
+    if (fmt == VK_FORMAT_R16G16B16A16_SFLOAT && m->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32)
+        return *source_format = m->fmt, *img = m->img, 1;
     if (!is_8bit(fmt) || is_8bit(m->fmt)) return 0;
     // the 8-bit window texture: the game's last copy sRGB-encodes the float picture into it. The blit into an sRGB
     // image encodes the same way; a UNORM window texture holds those codes as they are (a copy of the bytes).
@@ -886,9 +891,10 @@ extern "C" int vk_dlssg_hudless_capture(VkCommandBuffer cb, uint64_t frame_id, V
     return 0;
 }
 extern "C" int vk_dlssg_hudless_source(VkCommandBuffer cb, uint64_t frame_id, VkFormat fmt, uint32_t w, uint32_t h,
-                                       VkImage *img) {
+                                       VkImage *img, VkFormat *source_format) {
     (void)cb, (void)frame_id, (void)fmt, (void)w, (void)h;
     *img = VK_NULL_HANDLE;
+    *source_format = fmt;
     return 0;
 }
 extern "C" VkImage vk_dlssg_hudless_target(VkCommandBuffer cb, uint32_t w, uint32_t h, VkFormat fmt) {

@@ -431,6 +431,16 @@
 # hdr_highlight_boost = 100
 # Move highly saturated HDR colours toward Display P3, in percent.
 # hdr_color_expansion = 0
+# Scene grading runs live before the HDR tone map. Exposure is in stops.
+# hdr_grade_exposure = 0
+# hdr_grade_contrast = 1
+# hdr_grade_shadows = 1
+# hdr_grade_highlights = 1
+# hdr_grade_saturation = 1
+# HDR post effects act on the scene before the HUD. Bloom at 1 uses the game strength.
+# hdr_bloom = 1
+# hdr_sharpen = 0
+# hdr_vignette = 0
 
 [language]
 # Language: a Windows locale such as de-DE, or a Switch code (en-US, ja, zh-Hant, ...). Default: the Windows locale.

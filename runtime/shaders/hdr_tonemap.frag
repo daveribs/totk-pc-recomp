@@ -2,8 +2,8 @@
 // Portions adapted from RenoDX. Copyright (C) 2025-2026 Carlos Lopez Jr. and RenoDX contributors.
 // SPDX-License-Identifier: MIT
 // The game's tonemap pass for HDR output (runtime/vk_hdr.c vk_hdr_shader_variant prepares it alongside the translated
-// shader for use with an HDR swapchain). Same inputs as the game's: fp_t_tcb_8 (bloom, clamped to 10000 as the game does) plus
-// fp_t_tcb_A (the scene), weights in c1[0] and the saturation grade in c3[0].
+// shader for use with an HDR swapchain). Same inputs as the game's: the scene (clamped to 10000 as the game does) plus
+// its bloom, both after the scene controls (exposure, contrast, sharpening), weights in c1[0] and the saturation grade in c3[0].
 //
 // Preserve TotK's SDR toe, middle and grade. Extend its exponential shoulder only after
 // the original curve reaches 90% of game white. As in fefw-recomp, the join preserves
@@ -12,15 +12,20 @@
 // clshortfuse/renodx commit 43c067b755a6a741f6500b2b936570f1462dcfbe.
 // The output is linear BT.709 relative to HUD white for the later game UI passes.
 // Bindings are those of the game's translated shader: vk_hdr.c rewrites them from the original's names.
+const float PIVOT = 0.18;   // mid-grey: the scene controls' contrast pivot
 layout(location = 0) in vec4 uv;
 layout(location = 0) out vec4 color;
 
 layout(set = 0, binding = 0, std140) uniform SupportBuffer {
-    vec4 pad[92];
+    vec4 pad0[10];
+    vec4 viewport;   // byte 160: width and height of the draw
+    vec4 pad1[81];
     vec4 hdr;   // byte 1472 (vk_exec_draw.c support_fill): game white / HUD white, peak / game white, hue correction, boost
+    vec4 grade;  // exposure (stops), contrast, shadows, highlights
+    vec4 post;   // saturation, bloom, sharpening, vignette
 } support_buffer;
-layout(set = 0, binding = 1) uniform sampler2D fp_t_tcb_8;
-layout(set = 0, binding = 2) uniform sampler2D fp_t_tcb_A;
+layout(set = 0, binding = 1) uniform sampler2D scene_tex;
+layout(set = 0, binding = 2) uniform sampler2D bloom_tex;
 layout(set = 0, binding = 3, std140) uniform C1 { vec4 v[4096]; } fp_c1;
 layout(set = 0, binding = 4, std140) uniform C3 { vec4 v[4096]; } fp_c3;
 
@@ -260,8 +265,43 @@ vec3 saturation_grade(vec3 c, vec4 w, vec4 g) {
     return vec3(m) + (c - vec3(m)) * grade;
 }
 
+// Luminance changes are applied as a gain so shadows and highlights keep their chromaticity.
+vec3 scene_grade(vec3 rgb, vec4 grade, float saturation) {
+    if (all(equal(grade, vec4(0.0, 1.0, 1.0, 1.0))) && saturation == 1.0) return rgb;
+    vec3 c = max(rgb * exp2(grade.x), vec3(0.0));
+    float luma = bt601_luma(c);
+    if (luma > 0.0) {
+        // On either side of mid-grey, a positive exponent preserves the ordering of luminance values.
+        float slope = grade.y * (luma < PIVOT ? 1.0 / grade.z : grade.w);
+        float graded_luma = slope == 1.0 ? luma : PIVOT * pow(luma / PIVOT, slope);
+        c = max(mix(vec3(luma), c, saturation), vec3(0.0)) * (graded_luma / luma);
+    }
+    return c;
+}
+
+vec3 sharpen_scene(vec3 center, float strength, vec2 viewport) {
+    vec2 texel = 1.0 / vec2(textureSize(scene_tex, 0));
+    // Move towards the current sample at the viewport edges, which can sit inside a larger scene texture.
+    vec2 pixel = gl_FragCoord.xy - vec2(0.5);
+    vec2 left_up = clamp(pixel, vec2(0.0), vec2(1.0)) * texel;
+    vec2 right_down = clamp(viewport - 1.0 - pixel, vec2(0.0), vec2(1.0)) * texel;
+    vec3 left = texture(scene_tex, uv.xy - vec2(left_up.x, 0.0)).rgb;
+    vec3 right = texture(scene_tex, uv.xy + vec2(right_down.x, 0.0)).rgb;
+    vec3 up = texture(scene_tex, uv.xy - vec2(0.0, left_up.y)).rgb;
+    vec3 down = texture(scene_tex, uv.xy + vec2(0.0, right_down.y)).rgb;
+    vec3 detail = center - (left + right + up + down) * 0.25;
+    // Limit overshoot relative to the local signal so the filter stays usable on HDR highlights.
+    vec3 limit = max(center, vec3(0.0)) * 0.5;
+    return max(center + strength * clamp(detail, -limit, limit), vec3(0.0));
+}
+
 void main() {
-    vec3 x = min(texture(fp_t_tcb_8, uv.xy).rgb, vec3(10000.0)) + texture(fp_t_tcb_A, uv.xy).rgb;
+    vec4 post = support_buffer.post;
+    vec2 viewport = max(support_buffer.viewport.xy, vec2(1.0));
+    vec3 scene = min(texture(scene_tex, uv.xy).rgb, vec3(10000.0));
+    if (post.z > 0.0) scene = sharpen_scene(scene, post.z, viewport);
+    vec3 bloom = texture(bloom_tex, uv.xy).rgb;
+    vec3 x = scene_grade(bloom * post.y + scene, support_buffer.grade, post.x);
     vec4 w = fp_c1.v[0], g = fp_c3.v[0];
     float game = support_buffer.hdr.x > 0.0 ? support_buffer.hdr.x : 1.0;
     float peak = support_buffer.hdr.y > 1.0 ? support_buffer.hdr.y : 1.0;
@@ -283,5 +323,9 @@ void main() {
         c = correct_hue_and_purity(c, donor, hue_weight * hue_transfer_gate(donor), hue_weight * PURITY_PER_HUE);
     }
     c = srgb_linear_to_gamma22_linear(max(c, vec3(0.0)));
-    color = vec4(c * game, 0.0);
+    if (post.w > 0.0) {
+        vec2 edge = (gl_FragCoord.xy / viewport) * 2.0 - 1.0;
+        c *= 1.0 - post.w * smoothstep(0.2, 2.0, dot(edge, edge));
+    }
+    color = vec4(max(c, vec3(0.0)) * game, 0.0);
 }

@@ -51,6 +51,7 @@ extern "C" {
 #include "vk_dlssg.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int vk_hdr_active(void);
 void vk_queue_lock(void);
 void vk_queue_unlock(void);
 int vk_exec_replay_workers(void);
@@ -901,6 +902,24 @@ static void tab_screen(float scale) {
                 opt_slider_track("TOTK_HDR_DITHER_STRENGTH", UI_MENU_HDR_DITHER_STRENGTH, 0, 100, UI_MENU_HDR_DITHER_DESC,
                                  5, "%.0f %%");
         }
+        opt_group(UI_MENU_HDR_GRADE_GROUP);
+        opt_slider("TOTK_HDR_GRADE_EXPOSURE", UI_MENU_HDR_GRADE_EXPOSURE, -2, 2,
+                   UI_MENU_HDR_GRADE_EXPOSURE_DESC, 0.1f, "%+.1f EV");
+        opt_slider("TOTK_HDR_GRADE_CONTRAST", UI_MENU_HDR_GRADE_CONTRAST, 0.5f, 1.5f,
+                   UI_MENU_HDR_GRADE_CONTRAST_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_GRADE_SHADOWS", UI_MENU_HDR_GRADE_SHADOWS, 0.5f, 1.5f,
+                   UI_MENU_HDR_GRADE_SHADOWS_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_GRADE_HIGHLIGHTS", UI_MENU_HDR_GRADE_HIGHLIGHTS, 0.5f, 1.5f,
+                   UI_MENU_HDR_GRADE_HIGHLIGHTS_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_GRADE_SATURATION", UI_MENU_HDR_GRADE_SATURATION, 0, 2,
+                   UI_MENU_HDR_GRADE_SATURATION_DESC, 0.05f, "%.2f");
+        opt_group(UI_MENU_HDR_POST_GROUP);
+        opt_slider("TOTK_HDR_BLOOM", UI_MENU_HDR_BLOOM, 0, 4,
+                   UI_MENU_HDR_BLOOM_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_SHARPEN", UI_MENU_HDR_SHARPEN, 0, 1,
+                   UI_MENU_HDR_SHARPEN_DESC, 0.05f, "%.2f");
+        opt_slider("TOTK_HDR_VIGNETTE", UI_MENU_HDR_VIGNETTE, 0, 1,
+                   UI_MENU_HDR_VIGNETTE_DESC, 0.05f, "%.2f");
     }
     opt_end();
 }

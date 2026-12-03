@@ -959,6 +959,7 @@ static void draw_overlay(VkCommandBuffer cb, VkImageView view, VkAttachmentLoadO
     vkCmdBeginRendering(cb, &ri);
     menu_overlay_draw(cb);
     vkCmdEndRendering(cb);
+}
 
 // DLSS frame generation's HUD-less picture for the frame this blit shows (g_blit_pid): the copy the replay took before
 // the HUD's first draw (vk_dlssg.h), made into a twin of the back buffer by the same steps present_image makes the back

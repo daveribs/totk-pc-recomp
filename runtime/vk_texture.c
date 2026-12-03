@@ -495,7 +495,7 @@ static Tex *create_tex(const tex_t *t, const TexKey *k, int defer_init) {
             VK_FORMAT_FEATURE_BLIT_DST_BIT;
         VkImageCreateInfo candidate = ci;
         candidate.format = VK_FORMAT_R16G16B16A16_SFLOAT;
-        if (!hdr_window && d->target == NVN_TEXTURE_TARGET_2D && w >= 640 && vk_contact_strength()) {
+        if (!hdr_window && d->target == NVN_TEXTURE_TARGET_2D && w >= 640 && vk_contact_enabled()) {   // contact shadows or a Vulkan AO mode write it
             candidate.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
             required |= VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
         }

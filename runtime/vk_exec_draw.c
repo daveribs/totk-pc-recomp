@@ -40,7 +40,7 @@
 #define SUPPORT_BYTES (1472u + VK_HDR_SUPPORT_FLOATS * sizeof(float))   // Ryujinx SupportBuffer (std140): alpha_test, is_bgra[8], viewport_inverse, viewport_size, ...;
                               // 1408 pcss, 1424 shadow_spread, 1440 pcss_depth and 1456 pcss_scale (translator patches 0010,
                               // 0011, 0017), 1472 HDR (support_fill)
-#define SUP_IN 12             // viewport size, point size, PCSS factors per cascade, HDR config version
+#define SUP_IN 14             // viewport size, point size, PCSS factors, HDR config version, SSAO scale and radius
 #define NVN_STAGE_VS 0
 #define NVN_STAGE_FS 1
 #define NVN_STAGE_CS 5
@@ -291,7 +291,7 @@ static struct { int mode; uint64_t calls, cmds, empty; } DD = {-1};
 typedef struct { int cls, use; uint64_t bytes; } RsCount;
 typedef struct {
     uint32_t hn;                         // words of h the last signature filled; 0: none
-    uint64_t h[28];                      // generations, feedback images, support inputs, base instance
+    uint64_t h[7 + 9 + SUP_IN / 2 + 1 + 4 + 1];   // generations, feedback images, support inputs, c0, RS_PTRS pointers, overlays
     const VkPipeInfo *info;              // the pipeline whose RsList ranges body holds, as of bind op generation gen
     uint64_t gen;
     uint8_t body[RS_BYTES];
@@ -622,6 +622,10 @@ static void cb_done(void *arg) {   // completion thread
         if (!kept) vmaDestroyBuffer(c->vma, r->chunks[i].buf, r->chunks[i].alloc);
     }
     free(r->written), free(r->pools), free(r->chunks), free(r);
+}
+
+void vk_exec_draw_compute_dirty(VkExec *ex) {   // vk_rtao.c dispatched its own pipeline: bind the game's again
+    if (ex->draw) ex->draw->B.pipe[1] = VK_NULL_HANDLE;
 }
 
 // Also after the bound state was replaced (a chunk's start): bind_sig compares the bound slots again.
@@ -2231,6 +2235,8 @@ static void support_in(const VkExec *ex, float in[SUP_IN]) {
     // Include the HDR settings version in the descriptor signature for live updates.
     uint32_t hdr_version = vk_hdr_wanted() ? cfg_version() : 0;
     memcpy(in + 11, &hdr_version, sizeof hdr_version);
+    in[12] = ex->ao.mode == AO_SSAO ? 0.25f * ex->ao.strength : 0.0f;
+    in[13] = ex->ao.mode == AO_SSAO ? ex->ao.radius : 1.0f;
 }
 
 // TOTK_PCSS (percent, 0 = off): the pcss field of the support buffer, which translator patch 0010 reads in every
@@ -2355,7 +2361,7 @@ static const float *shadow_spread_params(void) {
 static void support_fill(uint8_t *b, const float in[SUP_IN]) {
     float w = in[0], h = in[1], point_size = in[2];
     memset(b, 0, SUPPORT_BYTES);
-    float inv[4] = {w > 0 ? 2.0f / w : 0, h > 0 ? 2.0f / h : 0, 0, 0}, size[4] = {w, h, 0, 0};
+    float inv[4] = {w > 0 ? 2.0f / w : 0, h > 0 ? 2.0f / h : 0, 0, 0}, size[4] = {w, h, in[12], in[13]};
     memcpy(b + 144, inv, 16);
     memcpy(b + 160, size, 16);
     const float one = 1.0f;
@@ -5161,6 +5167,29 @@ static void bind_index(VkExec *ex, const void *data, uint64_t bytes, VkIndexType
     ex->recorded++;
 }
 
+static int capture_opaque_draw(VkExec *ex, int prim, uint32_t count, uint32_t instances) {
+    if (!vk_ctx()->rtao_capture && (ex->ao.mode != AO_RTAO || !ex->rtao_geometry)) return 0;
+    // Transform feedback writes every assembled triangle of a strip as three vertices, as for a list, and a restart
+    // index only ends the strip early, so a strip of n vertices needs at most n - 2 triangle slots; slots its
+    // restarts leave unwritten stay cleared and rtao_build.comp drops them (TotK's terrain and cliffs are strips).
+    if (prim == NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP) {
+        count = count >= 3 ? 3 * (count - 2) : 0;
+        prim = NVN_DRAW_PRIMITIVE_TRIANGLES;
+    }
+    if (prim != NVN_DRAW_PRIMITIVE_TRIANGLES) return 0;
+    const VkPipeState *s = &ex->draw->B.st;
+    if (!gfx_shader_captures_position(s->vs) || !s->fs ||
+        !s->ds.dt || !s->ds.dw || s->raster_discard ||
+        s->depth_clamp || s->color.blend_en ||
+        s->poly.mode != NVN_POLYGON_MODE_FILL || s->poly.offset_en || ex->volume_bias)
+        return 0;
+    // A fragment shader that can discard, or the fixed-function alpha test, cuts holes the captured triangles do not
+    // carry (foliage cards, fences, dithered fades): vk_rtao.c keeps those triangles apart as partial occluders.
+    int cutout = gfx_shader_discards_fragments(s->fs) || s->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS;
+    // prepare_draw already applied the game's render condition before we reserve any capture space.
+    return vk_rtao_capture_begin(ex, draw_viewport(ex), count, instances, cutout);
+}
+
 static void op_draw(VkExec *ex, const p_draw *d) {
     VkExecDraw *D = ex->draw;
     D->c0_binst = (uint32_t)d->base_instance;
@@ -5187,7 +5216,9 @@ static void op_draw(VkExec *ex, const p_draw *d) {
         free(ix);
         vkCmdDrawIndexed(ex->cb, n + 1, inst, 0, 0, (uint32_t)d->base_instance);
     } else {
+        int capture = capture_opaque_draw(ex, d->prim, n, inst);
         vkCmdDraw(ex->cb, n, inst, first, (uint32_t)d->base_instance);
+        if (capture) vk_rtao_capture_end(ex);
     }
     ex->recorded++;
 }
@@ -5244,8 +5275,10 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
         vk_mem_count(sp.cls, VK_MUSE_IB, bytes);
         VK_MEM_BOUND(sp);
     }
-    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, d->instances > 0 ? (uint32_t)d->instances : 1, 0, d->base_vertex,
-                     (uint32_t)d->base_instance);
+    uint32_t instances = d->instances > 0 ? (uint32_t)d->instances : 1;
+    int capture = capture_opaque_draw(ex, d->prim, (uint32_t)d->count, instances);
+    vkCmdDrawIndexed(ex->cb, (uint32_t)d->count, instances, 0, d->base_vertex, (uint32_t)d->base_instance);
+    if (capture) vk_rtao_capture_end(ex);
     ex->recorded++;
     if (d->itype != NVN_INDEX_TYPE_UNSIGNED_BYTE) mvobj_draw(ex, d, sp.buffer, sp.offset);
 }

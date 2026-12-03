@@ -20,14 +20,21 @@ ROOT = Path(__file__).resolve().parent.parent
 BIN = Path(r'C:\msys64\ucrt64\bin')   # Windows; elsewhere glslc and spirv-val come from PATH
 WIN = os.name == 'nt'
 TARGET = 'vulkan1.1'
+TARGETS = {'rtao_probe': 'vulkan1.2', 'rtao_scene_probe': 'vulkan1.2', 'rtao_visibility': 'vulkan1.2'}
 STAGES = {'.comp': 'compute', '.vert': 'vertex', '.frag': 'fragment'}
-VARIANTS = {'contact_shadow': {'contact_shadow_fp16': 'SCENE_FORMAT=rgba16f'}}
+VARIANTS = {'contact_shadow': {
+    'contact_shadow_fp16': ('SCENE_FORMAT=rgba16f',),
+    'contact_shadow_xegtao': ('XE_GTAO=1',),
+    'contact_shadow_xegtao_fp16': ('XE_GTAO=1', 'SCENE_FORMAT=rgba16f'),
+}, 'rtao_composite': {'rtao_composite_fp16': ('SCENE_FORMAT=rgba16f',)}}
 
 
 def source_hash(src):
     data = src.read_bytes().replace(b'\r\n', b'\n')
-    for name, define in VARIANTS.get(src.stem, {}).items():
-        data += f'\n{name} {define}'.encode()
+    if src.stem in TARGETS:
+        data += f'\ntarget {TARGETS[src.stem]}'.encode()
+    for name, defines in VARIANTS.get(src.stem, {}).items():
+        data += f'\n{name} {" ".join(defines)}'.encode()
     return hashlib.sha256(data).hexdigest()   # the same on a CRLF checkout
 
 
@@ -64,15 +71,15 @@ def stale(runtime):
 
 def compile_one(src):
     variants = {}
-    for name, define in {src.stem: None, **VARIANTS.get(src.stem, {})}.items():
+    target = TARGETS.get(src.stem, TARGET)
+    for name, defines in {src.stem: (), **VARIANTS.get(src.stem, {})}.items():
         with tempfile.TemporaryDirectory() as tmp:
             spv = Path(tmp) / 'out.spv'
-            cmd = [str(BIN / 'glslc.exe') if WIN else 'glslc', '-O', f'--target-env={TARGET}',
+            cmd = [str(BIN / 'glslc.exe') if WIN else 'glslc', '-O', f'--target-env={target}',
                    f'-fshader-stage={STAGES[src.suffix]}', '-o', str(spv), str(src)]
-            if define:
-                cmd.insert(1, f'-D{define}')
+            cmd[1:1] = [f'-D{value}' for value in defines]
             subprocess.run(cmd, check=True)
-            subprocess.run([str(BIN / 'spirv-val.exe') if WIN else 'spirv-val', f'--target-env', TARGET, str(spv)], check=True)
+            subprocess.run([str(BIN / 'spirv-val.exe') if WIN else 'spirv-val', f'--target-env', target, str(spv)], check=True)
             data = spv.read_bytes()
         variants[name] = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data), 4)]
     header_path(src).write_text(header_of(src, variants), encoding='utf-8', newline='\n')

@@ -50,7 +50,7 @@ static struct {
     int read, tried, ok, strength, debug, logged;
     int replacement_supported;
     int storage;                       // fixed at the first read: the scene colour images get storage usage
-    int fp16;                          // the RGBA16F scene format is expected (HDR scene precision with storage support)
+    int fp16;                          // atomic: the scene colour is RGBA16F; guessed at start, then the last G-buffer's
     int settings_valid;
     unsigned settings_version;
     VkAoSettings settings;
@@ -258,9 +258,10 @@ VkAoSettings vk_ao_snapshot(void) {
         }
     }
     unsigned variant = ao.mode == AO_XEGTAO || ao.mode == AO_RTAO ? 1 + ao.quality : 0;
-    unsigned k = AO_PIPE_VARIANTS * (unsigned)C.fp16 + variant, bit = 1u << k;
+    unsigned fp16 = __atomic_load_n(&C.fp16, __ATOMIC_ACQUIRE) != 0;
+    unsigned k = AO_PIPE_VARIANTS * fp16 + variant, bit = 1u << k;
     unsigned gen = __atomic_load_n(&C.ready_gen, __ATOMIC_ACQUIRE);
-    if (C.strength) request_pipeline(AO_PIPE_VARIANTS * (unsigned)C.fp16);   // contact shadows
+    if (C.strength) request_pipeline(AO_PIPE_VARIANTS * fp16);   // contact shadows
     if (ao.mode != AO_SSAO) {
         static int warned, restart_logged;
         int fallback = 1;
@@ -484,6 +485,12 @@ int vk_contact_plan(const VkExec *ex, int pass, VkExecJob *j) {
         const p_bind_buf *b = &ex->ubo[1][1];
         if (b->addr && b->size == 0x940) C.c4 = b->addr;
         if (vk_contact_is_gbuffer(ex, &scene, &depth)) {
+            // The start-up guess can be wrong (an RGBA16F backing needs a GPU-only target, and none is made at
+            // render_scale 100 without DLSS): follow the G-buffer, and end vk_ao_snapshot's settings so that it waits
+            // for this format's pipeline.
+            int fp16 = scene->img->hdr_fp16 == VK_HDR_BACKING_SCENE;
+            if (__atomic_exchange_n(&C.fp16, fp16, __ATOMIC_ACQ_REL) != fp16)
+                __atomic_add_fetch(&C.ready_gen, 1, __ATOMIC_RELEASE);
             C.pending = 0;
             C.scene = *scene, C.depth = *depth, C.sun = (VkExecTarget){0};
             return 0;

@@ -523,10 +523,33 @@ int vk_contact_plan(const VkExec *ex, int pass, VkExecJob *j) {
     // it (a perspective -1 in row 10 z, n = P23 / (P22 - 1) within 1 %): RTAO measured the game's linear depth as
     // (z - n) / (f - n) against the captured geometry (build/rtao-cutout/NOTES.md); without a match it stays z / f.
     float znear = u[14 * 4 + 0], p22 = u[9 * 4 + 2], p23 = u[9 * 4 + 3], from_proj = p22 != 1.0f ? p23 / (p22 - 1.0f) : 0.0f;
+    float raw_near = znear;
     if (!(isfinite(znear) && znear > 0.0f && znear < zfar && u[10 * 4 + 2] == -1.0f &&
           fabsf(from_proj - znear) <= 0.01f * znear))
         znear = 0.0f;
-    float w = (float)C.scene.width, h = (float)C.scene.height;
+    {
+        // Camera log: a line when the near plane is first used or dropped, or the near, far or projection scale moves by
+        // more than 1 % (cutscene cameras), with how many AO frames the previous camera lasted. At most 400 lines.
+        static float last[4];
+        static int last_used, started;
+        static unsigned frames, lines;
+        float now[4] = {raw_near, zfar, px, py};
+        int changed = !started || last_used != (znear != 0.0f);
+        for (int i = 0; i < 4; i++)
+            if (!(fabsf(now[i] - last[i]) <= 0.01f * fabsf(last[i]))) changed = 1;
+        if (changed && lines < 400) {
+            lines++;
+            rt_log("vk: AO camera after %u frames: near %g (%s; the projection gives %g, row 10 z %g), far %g, "
+                   "scale %.4f %.4f",
+                   frames, raw_near, znear != 0.0f ? "used" : "dropped: depth taken as z / far", from_proj,
+                   u[10 * 4 + 2], zfar, px, py);
+        }
+        if (changed) frames = 0;
+        memcpy(last, now, sizeof last);
+        last_used = znear != 0.0f, started = 1;
+        frames++;
+    }
+    float w =(float)C.scene.width, h = (float)C.scene.height;
     *j = (VkExecJob){.znear = znear, .scene = C.scene, .depth = C.depth, .sun = C.sun,
                      .pc = {px, py, zfar, strength,
                             lx, ly, lz, 0.6f,

@@ -70,6 +70,7 @@ static struct {
     uint32_t eight_w, eight_h, eight_fmt;   // the last 8-target pass after the G-buffer, for the log when none matched
     unsigned sun_frames, sun_lines;    // frames since the sun visibility was last found or lost; log lines written
     int sun_missing;
+    unsigned sun_kept;                 // log lines for a G-buffer pass after the lighting pass
     int pending;                       // the composite into scene ran; the march waits for the next pass
     uint64_t c4;
 } C;
@@ -495,7 +496,15 @@ int vk_contact_plan(const VkExec *ex, int pass, VkExecJob *j) {
             if (__atomic_exchange_n(&C.fp16, fp16, __ATOMIC_ACQ_REL) != fp16)
                 __atomic_add_fetch(&C.ready_gen, 1, __ATOMIC_RELEASE);
             C.pending = 0;
-            C.scene = *scene, C.depth = *depth, C.sun = (VkExecTarget){0};
+            // A later G-buffer pass into the same scene colour and depth continues this frame's scene after its lighting
+            // pass (the cooking scene draws one): keep the sun visibility, or the frame's march finds none. The march
+            // takes it (below), so the next frame's first G-buffer pass starts without one.
+            int same = C.sun.img && C.scene.image == scene->image && C.depth.image == depth->image;
+            if (same && C.sun_kept < 8 && ++C.sun_kept)
+                rt_log("vk: contact shadows: a G-buffer pass after the lighting pass (%ux%u), sun visibility kept",
+                       ex->pass_w, ex->pass_h);
+            C.scene = *scene, C.depth = *depth;
+            if (!same) C.sun = (VkExecTarget){0};
             return 0;
         }
         if (C.strength && C.scene.image && ex->pass_ncolor == 8 && !C.sun.img)
@@ -511,6 +520,8 @@ int vk_contact_plan(const VkExec *ex, int pass, VkExecJob *j) {
     }
     if (!C.pending) return 0;
     C.pending = 0;
+    VkExecTarget sun = C.sun;   // this frame's; the next frame's lighting pass sets its own
+    C.sun = (VkExecTarget){0};
     const float *u = (const float *)(uintptr_t)C.c4;
     float lx = -u[44 * 4 + 0], ly = -u[44 * 4 + 1], lz = -u[44 * 4 + 2], ll = sqrtf(lx * lx + ly * ly + lz * lz);
     float px = u[7 * 4 + 0], py = u[8 * 4 + 1], zfar = u[14 * 4 + 1];
@@ -554,8 +565,8 @@ int vk_contact_plan(const VkExec *ex, int pass, VkExecJob *j) {
         last_used = znear != 0.0f, started = 1;
         frames++;
     }
-    float w =(float)C.scene.width, h = (float)C.scene.height;
-    *j = (VkExecJob){.znear = znear, .scene = C.scene, .depth = C.depth, .sun = C.sun,
+    float w = (float)C.scene.width, h = (float)C.scene.height;
+    *j = (VkExecJob){.znear = znear, .scene = C.scene, .depth = C.depth, .sun = sun,
                      .pc = {px, py, zfar, strength,
                             lx, ly, lz, 0.6f,
                             w, h, 1.0f / w, 1.0f / h,

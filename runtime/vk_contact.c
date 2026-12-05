@@ -29,7 +29,7 @@
 // shadow and everywhere underground (found by comparing frame dumps of a sunny path and a cave). The march's darkening
 // is scaled by it, so a contact shadow takes away direct sunlight and leaves the ambient light and textures alone;
 // darkening the whole colour turned caves flat, where nearly every ray toward the sun meets the rock overhead. Without
-// that pass in the frame every pixel is darkened as before. TOTK_CONTACT_DEBUG=2 shows the visibility in grey.
+// that pass in the frame there are no contact shadows (vk_contact_exec). TOTK_CONTACT_DEBUG=2 shows the visibility in grey.
 #include "vk.h"
 
 #include <math.h>
@@ -67,6 +67,9 @@ static struct {
     VkSampler sampler;
     VkExecTarget scene, depth;         // the last G-buffer's scene colour and linear depth
     VkExecTarget sun;                  // this frame's half-resolution lighting target (is_lighting); no img: none seen
+    uint32_t eight_w, eight_h, eight_fmt;   // the last 8-target pass after the G-buffer, for the log when none matched
+    unsigned sun_frames, sun_lines;    // frames since the sun visibility was last found or lost; log lines written
+    int sun_missing;
     int pending;                       // the composite into scene ran; the march waits for the next pass
     uint64_t c4;
 } C;
@@ -495,6 +498,8 @@ int vk_contact_plan(const VkExec *ex, int pass, VkExecJob *j) {
             C.scene = *scene, C.depth = *depth, C.sun = (VkExecTarget){0};
             return 0;
         }
+        if (C.strength && C.scene.image && ex->pass_ncolor == 8 && !C.sun.img)
+            C.eight_w = ex->pass_w, C.eight_h = ex->pass_h, C.eight_fmt = ex->color[0].format;
         if (C.strength && is_lighting(ex)) {
             C.sun = ex->color[0];
             return 0;
@@ -578,6 +583,25 @@ void vk_contact_exec(VkExec *ex, const VkExecJob *j) {
     float pcv[20] = {0};
     memcpy(pcv, j->pc, sizeof j->pc);
     pcv[16] = j->znear;
+    // No sun visibility this frame: no contact shadows. They used to darken every pixel then, and the frames without the
+    // half-resolution lighting pass that is_lighting knows (the cooking scene among them) are mostly indoors and in
+    // caves, where every march toward the sun meets the rock or roof: rooms went dark and the march's streaks drew thin
+    // dark lines on the walls, under any AO mode. The log says when the visibility goes missing and comes back.
+    if (pcv[3] > 0.0f && (sun != VK_NULL_HANDLE) == C.sun_missing) {
+        if (C.sun_lines < 200) {
+            C.sun_lines++;
+            if (sun)
+                rt_log("vk: contact shadows: sun visibility back after %u frames", C.sun_frames);
+            else
+                rt_log("vk: contact shadows: no sun visibility after %u frames, contact shadows off until it returns "
+                       "(last 8-target pass %ux%u format %u, scene %ux%u)",
+                       C.sun_frames, C.eight_w, C.eight_h, C.eight_fmt, j->scene.width, j->scene.height);
+        }
+        C.sun_missing = !sun, C.sun_frames = 0;
+    }
+    if (pcv[3] > 0.0f) C.sun_frames++;
+    C.eight_w = C.eight_h = C.eight_fmt = 0;
+    if (!sun) pcv[3] = 0.0f;
     if (vk_rtao_render(ex, j, in, out)) {
         if (pcv[3] <= 0.0f) return;
         pcv[14] = 0.0f;
@@ -591,7 +615,7 @@ void vk_contact_exec(VkExec *ex, const VkExecJob *j) {
         C.logged = 1;
         rt_log("vk: contact shadows on a %ux%u scene, sun toward %.3f %.3f %.3f (view space), near %g, far %g; %s",
                j->scene.width, j->scene.height, pcv[4], pcv[5], pcv[6], pcv[16], pcv[2],
-               sun ? "sunlit pixels only" : "no sun visibility found: every pixel");
+               sun ? "sunlit pixels only" : "no sun visibility found");
     }
     VkDescriptorImageInfo ii = {C.sampler, in, VK_IMAGE_LAYOUT_GENERAL}, oi = {VK_NULL_HANDLE, out, VK_IMAGE_LAYOUT_GENERAL},
                           si = {C.sampler, sun ? sun : in, VK_IMAGE_LAYOUT_GENERAL};   // not read without a sun view

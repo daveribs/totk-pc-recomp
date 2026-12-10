@@ -31,10 +31,21 @@ jobs:
       - name: Fetch reference licenses
         run: bash tools/fetch_refs.sh
 
-      - name: Prepare placeholder lifted version for runtime-only build
+      - name: Prepare placeholder layout for runtime-only build
         run: |
           mkdir -p generated/v143
-          echo '{}' > generated/v143/layout.json
+          cat <<'EOF' > generated/v143/layout.json
+          [
+            {"name": "main", "base": "0x7000000000", "size": "0x0"}
+          ]
+          EOF
+          cat <<'EOF' > generated/v143/layout.h
+          #pragma once
+          #define MOD_MAIN_BASE 0x7000000000ull
+          #define MOD_MAIN_SIZE 0x0ull
+          #define MOD_COUNT 1
+          #define MOD_LIST(X) X(main, MAIN)
+          EOF
 
       - name: Build Linux AppImage
         run: |

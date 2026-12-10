@@ -25,7 +25,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y make
+          sudo apt-get install -y make xvfb
           python3 -m pip install --upgrade pip pillow
 
       - name: Fetch reference licenses
@@ -53,7 +53,7 @@ jobs:
 
       - name: Build Linux AppImage
         run: |
-          python3 tools/make_release_linux.py \
+          xvfb-run -a python3 tools/make_release_linux.py \
             --out build/release/TotK-Setup-linux \
             --appimage build/release/TotK-Setup-x86_64.AppImage \
             --no-pgo

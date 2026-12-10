@@ -2,7 +2,7 @@ name: Build Linux AppImage
 
 on:
   push:
-    branches: [combined-prs]
+    branches: [combined-prs, linux-dlssg]
   workflow_dispatch:
 
 jobs:

@@ -1,0 +1,50 @@
+name: Build Linux AppImage
+
+on:
+  push:
+    branches: [combined-prs]
+  workflow_dispatch:
+
+jobs:
+  build-appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y make
+          python3 -m pip install --upgrade pip pillow
+
+      - name: Fetch reference licenses
+        run: bash tools/fetch_refs.sh
+
+      - name: Prepare placeholder lifted version for runtime-only build
+        run: |
+          mkdir -p generated/v143
+          echo '{}' > generated/v143/layout.json
+
+      - name: Build Linux AppImage
+        run: |
+          python3 tools/make_release_linux.py \
+            --out build/release/TotK-Setup-linux \
+            --appimage build/release/TotK-Setup-x86_64.AppImage \
+            --no-pgo
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TotK-Setup-x86_64-AppImage
+          path: build/release/TotK-Setup-x86_64.AppImage

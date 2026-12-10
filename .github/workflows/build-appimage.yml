@@ -57,6 +57,9 @@ jobs:
           #define MOD_LIST(X) X(main, MAIN)
           EOF
 
+      - name: Apply Linux NGX DLSS-G and default RTAO/RTGI patches
+        run: python3 tools/apply_linux_dlssg.py
+
       - name: Update repacked Tcl 9.0.4 archive SHA256
         run: |
           sed -i 's/8c01bac92a9a8ce271b63d3aa28f09cde2c6762d6719ca671cdc8aee25391234/fa2eb37e131e52bc8421d069f6ba755c81955b6bb8c42a2576369f0100c75c10/' tools/make_release_linux.py

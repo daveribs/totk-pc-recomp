@@ -35,7 +35,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y make xvfb libvulkan1 mesa-vulkan-drivers
+          sudo apt-get install -y make xvfb libvulkan1 mesa-vulkan-drivers libpulse0 libdecor-0-0
           python3 -m pip install --upgrade pip pillow
 
       - name: Fetch reference licenses

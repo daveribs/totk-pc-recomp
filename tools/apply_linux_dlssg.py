@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Patch totk-pc-recomp for native Linux NGX DLSS-G and default-on RTAO/RTGI."""
 from pathlib import Path
-import re
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -109,7 +108,6 @@ def patch_vk_dlaa_c() -> None:
         "    if (!vk_dlaa_wanted() || !core_load() || !NGX_OK(N.req_ext(&ni, &ie, &nd, &de))) return;",
         "    if (!ngx_wanted() || !core_load() || !NGX_OK(N.req_ext(&ni, &ie, &nd, &de))) return;",
     )
-    # Second occurrence in vk_dlaa_device_exts
     replace_once(
         p,
         "    if (!vk_dlaa_wanted() || !core_load() || !NGX_OK(N.req_ext(&ni, &ie, &nd, &de))) return;",
@@ -252,7 +250,7 @@ def patch_vk_fg_cpp() -> None:
     replace_once(
         p,
         '#include "vk_fg.h"\n#include "vk_fsr3.h"',
-        '#include "vk_fg.h"\n#include "vk_fsr3.h"\nextern "C" { #include "vk_dlaa.h" }',
+        '#include "vk_fg.h"\n#include "vk_fsr3.h"\nextern "C" {\n#include "vk_dlaa.h"\n}',
     )
     replace_once(
         p,

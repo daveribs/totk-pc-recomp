@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Patch totk-pc-recomp for native Linux NGX DLSS-G and default-on RTAO/RTGI."""
+"""Patch totk-pc-recomp for native Linux NGX DLSS-G, default-on RTAO/RTGI, and SMAA."""
 from pathlib import Path
 import re
 
@@ -140,7 +140,6 @@ def patch_vk_dlaa_c() -> None:
     m = re.search(r"if\s*\([^\n]*\)\s*\{[^}]*frame generation off while DLSS runs[^}]*\}", text)
     if m:
         text = text[:m.start()] + "/* DLSS + FG allowed */" + text[m.end():]
-        print("Patched out 'frame generation off while DLSS runs' block in runtime/vk_dlaa.c")
     else:
         m2 = re.search(r"[^\n]*frame generation off while DLSS runs[^\n]*", text)
         if m2:
@@ -425,10 +424,8 @@ def patch_menu_scene_upscaler() -> None:
         )
     idx = text.find("TOTK_SCENE_UPSCALER")
     if idx != -1:
-        # Look in the surrounding 1500 chars before TOTK_SCENE_UPSCALER for the DLSS availability check
         start = max(0, idx - 1500)
         window = text[start:idx + 200]
-        # Replace common Windows-only or DLL-file DLSS checks with vk_dlaa_available() on Linux
         new_window = re.sub(
             r"#ifdef\s+_WIN32\s*\n([^#]*?\"dlss\"[^#]*?)\n#endif",
             r"#ifdef _WIN32\n\1\n#else\n    if (vk_dlaa_available()) {\n\1\n    }\n#endif",
@@ -436,14 +433,149 @@ def patch_menu_scene_upscaler() -> None:
             flags=re.DOTALL,
         )
         if new_window == window:
-            # Also handle `if (have_dlss)` or `vk_dlaa_wanted()` checks near TOTK_SCENE_UPSCALER
-            new_window = re.sub(
-                r"vk_dlaa_wanted\(\)",
-                "vk_dlaa_available()",
-                window,
-            )
+            new_window = re.sub(r"vk_dlaa_wanted\(\)", "vk_dlaa_available()", window)
         text = text[:start] + new_window + text[idx + 200:]
     p.write_text(text, encoding="utf-8")
+
+
+def patch_smaa() -> None:
+    """Add SMAA (off|low|medium|high|ultra) to cfg.c, color_grade.comp, vk_color.c, and menu.cpp."""
+    # 1. runtime/cfg.c
+    cfg = Path("runtime/cfg.c")
+    replace_once(cfg, '    "SKIP_CS",\n    "SPEED_PROBE",', '    "SKIP_CS",\n    "SMAA",\n    "SPEED_PROBE",')
+    replace_once(cfg, '    {"FXAA", "display"},', '    {"FXAA", "display"},\n    {"SMAA", "display"},')
+    replace_once(
+        cfg,
+        '    {"FXAA", "1", "0|1", LIVE},',
+        '    {"FXAA", "1", "0|1", LIVE},\n    {"SMAA", "off", "off|low|medium|high|ultra", LIVE},',
+    )
+
+    # 2. runtime/shaders/color_grade.comp (SMAA morphological AA + colour grade)
+    Path("runtime/shaders/color_grade.comp").write_text(
+        """#version 450
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D src;
+layout(binding = 1, rgba16f) uniform writeonly image2D dst;
+layout(push_constant) uniform P {
+    ivec2 offset;
+    ivec2 size;
+    vec4 adj;
+    int smaa_level;
+} pc;
+
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 fetch_clamped(ivec2 p) {
+    ivec2 q = clamp(p, ivec2(0), pc.size - 1);
+    return texelFetch(src, q + pc.offset, 0).rgb;
+}
+
+vec3 apply_smaa(ivec2 p, vec3 c, int level) {
+    float thresh = (level == 1) ? 0.15 : (level == 2) ? 0.10 : (level == 3) ? 0.05 : 0.025;
+    int max_steps = (level == 1) ? 4 : (level == 2) ? 8 : (level == 3) ? 16 : 32;
+
+    float lC = luma(c);
+    vec3 cL = fetch_clamped(p + ivec2(-1, 0));
+    vec3 cR = fetch_clamped(p + ivec2( 1, 0));
+    vec3 cU = fetch_clamped(p + ivec2( 0,-1));
+    vec3 cD = fetch_clamped(p + ivec2( 0, 1));
+
+    float dL = abs(lC - luma(cL));
+    float dR = abs(lC - luma(cR));
+    float dU = abs(lC - luma(cU));
+    float dD = abs(lC - luma(cD));
+
+    float maxH = max(dU, dD);
+    float maxV = max(dL, dR);
+    if (max(maxH, maxV) < thresh) return c;
+
+    bool horiz = maxH >= maxV;
+    ivec2 stepDir = horiz ? ivec2(1, 0) : ivec2(0, 1);
+    ivec2 perpDir = horiz ? ((dU >= dD) ? ivec2(0, -1) : ivec2(0, 1))
+                          : ((dL >= dR) ? ivec2(-1, 0) : ivec2(1, 0));
+    vec3 blendCol = horiz ? ((dU >= dD) ? cU : cD) : ((dL >= dR) ? cL : cR);
+
+    int distNeg = 0, distPos = 0;
+    for (int i = 1; i <= max_steps; i++) {
+        ivec2 q = p - stepDir * i;
+        float diff = abs(luma(fetch_clamped(q)) - luma(fetch_clamped(q + perpDir)));
+        if (diff < thresh * 0.5) break;
+        distNeg = i;
+    }
+    for (int i = 1; i <= max_steps; i++) {
+        ivec2 q = p + stepDir * i;
+        float diff = abs(luma(fetch_clamped(q)) - luma(fetch_clamped(q + perpDir)));
+        if (diff < thresh * 0.5) break;
+        distPos = i;
+    }
+
+    float edgeLen = float(distNeg + distPos + 1);
+    float pos = float(min(distNeg, distPos));
+    float w = clamp((0.5 - pos / (edgeLen + 1.0)) * 0.75, 0.0, 0.5);
+    return mix(c, blendCol, w);
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, pc.size))) return;
+    vec3 c = texelFetch(src, p + pc.offset, 0).rgb;
+    if (pc.smaa_level > 0) c = apply_smaa(p, c, pc.smaa_level);
+    c += pc.adj.x;
+    c = (c - 0.5) * pc.adj.y + 0.5;
+    c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, pc.adj.z);
+    c = pow(max(c, vec3(0.0)), vec3(pc.adj.w));
+    imageStore(dst, p, vec4(clamp(c, 0.0, 1.0), 1.0));
+}
+""",
+        encoding="utf-8",
+    )
+
+    # 3. runtime/vk_color.c
+    vc = Path("runtime/vk_color.c")
+    replace_once(
+        vc,
+        "    float adj[4];                  // brightness (added), contrast, saturation, gamma\n} C = {.seen = ~0u};",
+        "    float adj[4];                  // brightness (added), contrast, saturation, gamma\n    int smaa;\n} C = {.seen = ~0u};",
+    )
+    replace_once(
+        vc,
+        "    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 32};",
+        "    VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 36};",
+    )
+    replace_once(
+        vc,
+        '        C.adj[3] = (float)cfg_double("TOTK_COLOR_GAMMA");\n'
+        '    }\n'
+        '    return C.adj[0] != 0.0f || C.adj[1] != 1.0f || C.adj[2] != 1.0f || C.adj[3] != 1.0f;',
+        '        C.adj[3] = (float)cfg_double("TOTK_COLOR_GAMMA");\n'
+        '        const char *sm = cfg_value("TOTK_SMAA");\n'
+        '        C.smaa = !strcmp(sm, "low") ? 1 : !strcmp(sm, "medium") ? 2 : !strcmp(sm, "high") ? 3 : !strcmp(sm, "ultra") ? 4 : 0;\n'
+        '    }\n'
+        '    return C.smaa > 0 || C.adj[0] != 0.0f || C.adj[1] != 1.0f || C.adj[2] != 1.0f || C.adj[3] != 1.0f;',
+    )
+    replace_once(
+        vc,
+        '    struct { int32_t offset[2], size[2]; float adj[4]; } pc = {{crop[0], crop[1]}, {crop[2], crop[3]},\n'
+        '                                                              {C.adj[0], C.adj[1], C.adj[2], C.adj[3]}};',
+        '    struct { int32_t offset[2], size[2]; float adj[4]; int32_t smaa; } pc = {\n'
+        '        {crop[0], crop[1]}, {crop[2], crop[3]}, {C.adj[0], C.adj[1], C.adj[2], C.adj[3]}, C.smaa};',
+    )
+
+    # 4. runtime/ui/menu.cpp — add SMAA choice row right after TOTK_FXAA
+    mp = Path("runtime/ui/menu.cpp")
+    text = mp.read_text(encoding="utf-8")
+    if '"TOTK_SMAA"' not in text:
+        m = re.search(r'[^\n]*"TOTK_FXAA"[^\n]*\n', text)
+        if m:
+            smaa_row = (
+                '    {\n'
+                '        static const char *const kSmaaV[] = {"off", "low", "medium", "high", "ultra"};\n'
+                '        static const char *const kSmaaN[] = {"Off", "Low", "Medium", "High", "Ultra"};\n'
+                '        opt_choice_list("TOTK_SMAA", UI_MENU_FXAA, kSmaaV, kSmaaN, 5, UI_MENU_FXAA_DESC);\n'
+                '    }\n'
+            )
+            text = text[:m.end()] + smaa_row + text[m.end():]
+            mp.write_text(text, encoding="utf-8")
 
 
 def main() -> None:
@@ -454,7 +586,8 @@ def main() -> None:
     patch_vk_dlaa_c()
     patch_vk_fg_cpp()
     patch_menu_scene_upscaler()
-    print("Applied Linux NGX DLSS-G + supported-only DLSS menu + default RTAO/RTGI patches.")
+    patch_smaa()
+    print("Applied Linux NGX DLSS-G + supported-only DLSS menu + SMAA + default RTAO/RTGI patches.")
 
 
 if __name__ == "__main__":

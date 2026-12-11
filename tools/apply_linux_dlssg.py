@@ -136,17 +136,14 @@ def patch_vk_dlaa_c() -> None:
         '    N.available = avail != 0;',
     )
 
-    # Fix #1: Remove the "fg: frame generation off while DLSS runs" block in runtime/vk_dlaa.c
     text = p.read_text(encoding="utf-8")
     m = re.search(r"if\s*\([^\n]*\)\s*\{[^}]*frame generation off while DLSS runs[^}]*\}", text)
     if m:
         text = text[:m.start()] + "/* DLSS + FG allowed */" + text[m.end():]
         print("Patched out 'frame generation off while DLSS runs' block in runtime/vk_dlaa.c")
     else:
-        # Also handle single-line if (...) { ...; return 0; } or if (...) rt_log(...)
         m2 = re.search(r"[^\n]*frame generation off while DLSS runs[^\n]*", text)
         if m2:
-            print("Found single-line DLSS+FG gate:", m2.group(0))
             text = text[:m2.start()] + "/* DLSS + FG allowed */" + text[m2.end():]
     p.write_text(text, encoding="utf-8")
 
@@ -416,6 +413,39 @@ def patch_vk_fg_cpp() -> None:
     p.write_text(text, encoding="utf-8")
 
 
+def patch_menu_scene_upscaler() -> None:
+    """Show DLSS in the Scene Upscaler menu on Linux if and only if vk_dlaa_available()."""
+    p = Path("runtime/ui/menu.cpp")
+    text = p.read_text(encoding="utf-8")
+    if "vk_dlaa_available" not in text:
+        text = text.replace(
+            'int vk_ao_needs_restart(void);',
+            'int vk_ao_needs_restart(void);\nint vk_dlaa_available(void);',
+            1,
+        )
+    idx = text.find("TOTK_SCENE_UPSCALER")
+    if idx != -1:
+        # Look in the surrounding 1500 chars before TOTK_SCENE_UPSCALER for the DLSS availability check
+        start = max(0, idx - 1500)
+        window = text[start:idx + 200]
+        # Replace common Windows-only or DLL-file DLSS checks with vk_dlaa_available() on Linux
+        new_window = re.sub(
+            r"#ifdef\s+_WIN32\s*\n([^#]*?\"dlss\"[^#]*?)\n#endif",
+            r"#ifdef _WIN32\n\1\n#else\n    if (vk_dlaa_available()) {\n\1\n    }\n#endif",
+            window,
+            flags=re.DOTALL,
+        )
+        if new_window == window:
+            # Also handle `if (have_dlss)` or `vk_dlaa_wanted()` checks near TOTK_SCENE_UPSCALER
+            new_window = re.sub(
+                r"vk_dlaa_wanted\(\)",
+                "vk_dlaa_available()",
+                window,
+            )
+        text = text[:start] + new_window + text[idx + 200:]
+    p.write_text(text, encoding="utf-8")
+
+
 def main() -> None:
     patch_rtao_default()
     patch_vk_dlssg_linux_guard()
@@ -423,7 +453,8 @@ def main() -> None:
     patch_vk_dlaa_h()
     patch_vk_dlaa_c()
     patch_vk_fg_cpp()
-    print("Applied Linux NGX DLSS-G + DLSS+FG unlock + default RTAO/RTGI patches.")
+    patch_menu_scene_upscaler()
+    print("Applied Linux NGX DLSS-G + supported-only DLSS menu + default RTAO/RTGI patches.")
 
 
 if __name__ == "__main__":

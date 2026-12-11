@@ -595,7 +595,13 @@ void main() {
                 '    {\n'
                 '        static const char *const kSmaaV[] = {"off", "low", "medium", "high", "ultra"};\n'
                 '        static const char *const kSmaaN[] = {"Off", "Low", "Medium", "High", "Ultra"};\n'
-                '        opt_choice_list("TOTK_SMAA", UI_MENU_FXAA, kSmaaV, kSmaaN, 5, UI_MENU_FXAA_DESC);\n'
+                '        const char *cur_v = cfg_value("TOTK_SMAA");\n'
+                '        int cur_i = 0;\n'
+                '        for (int i = 0; i < 5; i++) if (!strcmp(cur_v, kSmaaV[i])) cur_i = i;\n'
+                '        int act = opt_text_row("TOTK_SMAA", "SMAA", kSmaaN[cur_i], cur_i == 0 ? "default" : nullptr,\n'
+                '                               "Subpixel Morphological Anti-Aliasing (Off / Low / Medium / High / Ultra).", false);\n'
+                '        if (act == 2 || act == 1) { cfg_set("TOTK_SMAA", kSmaaV[(cur_i + 1) % 5]); opt_save_soon(); }\n'
+                '        else if (act == -1) { cfg_set("TOTK_SMAA", kSmaaV[(cur_i + 4) % 5]); opt_save_soon(); }\n'
                 '    }\n'
             )
             text = text[:m.end()] + smaa_row + text[m.end():]

@@ -136,14 +136,41 @@ def patch_vk_dlaa_c() -> None:
         '    N.available = avail != 0;',
     )
 
+    # Allow frame generation to follow the scene even when DLSS (UPSCALER_DLSS / dlaa) is active.
     text = p.read_text(encoding="utf-8")
-    m = re.search(r"if\s*\([^\n]*\)\s*\{[^}]*frame generation off while DLSS runs[^}]*\}", text)
-    if m:
-        text = text[:m.start()] + "/* DLSS + FG allowed */" + text[m.end():]
-    else:
-        m2 = re.search(r"[^\n]*frame generation off while DLSS runs[^\n]*", text)
-        if m2:
-            text = text[:m2.start()] + "/* DLSS + FG allowed */" + text[m2.end():]
+    # 1. Remove any "frame generation off while DLSS runs" block
+    text = re.sub(
+        r"if\s*\([^\n]*\)\s*\{[^}]*frame generation off while DLSS runs[^}]*\}",
+        "/* DLSS + FG allowed */",
+        text,
+    )
+    text = re.sub(
+        r"[^\n]*frame generation off while DLSS runs[^\n]*",
+        "/* DLSS + FG allowed */",
+        text,
+    )
+    # 2. In vk_dlaa_frame(), unlock fg_want / fg_follow when engine == UPSCALER_DLSS
+    #    (upstream sets fg = vk_fg_wanted() && !(on && eng == UPSCALER_DLSS) or similar)
+    idx = text.find("the scene is followed for frame generation")
+    if idx != -1:
+        start = max(0, idx - 1200)
+        window = text[start:idx + 200]
+        new_window = re.sub(
+            r"&&\s*!\(\s*[A-Za-z0-9_.]+\s*&&\s*[A-Za-z0-9_.]+\s*==\s*UPSCALER_DLSS\s*\)",
+            "",
+            window,
+        )
+        new_window = re.sub(
+            r"&&\s*[A-Za-z0-9_.]+\s*!=\s*UPSCALER_DLSS",
+            "",
+            new_window,
+        )
+        new_window = re.sub(
+            r"&&\s*!on\b",
+            "",
+            new_window,
+        )
+        text = text[:start] + new_window + text[idx + 200:]
     p.write_text(text, encoding="utf-8")
 
     ngx_dlssg_impl = """
@@ -440,7 +467,6 @@ def patch_menu_scene_upscaler() -> None:
 
 def patch_smaa() -> None:
     """Add SMAA (off|low|medium|high|ultra) to cfg.c, color_grade.comp, vk_color.c, and menu.cpp."""
-    # 1. runtime/cfg.c
     cfg = Path("runtime/cfg.c")
     replace_once(cfg, '    "SKIP_CS",\n    "SPEED_PROBE",', '    "SKIP_CS",\n    "SMAA",\n    "SPEED_PROBE",')
     replace_once(cfg, '    {"FXAA", "display"},', '    {"FXAA", "display"},\n    {"SMAA", "display"},')
@@ -450,7 +476,6 @@ def patch_smaa() -> None:
         '    {"FXAA", "1", "0|1", LIVE},\n    {"SMAA", "off", "off|low|medium|high|ultra", LIVE},',
     )
 
-    # 2. runtime/shaders/color_grade.comp (SMAA morphological AA + colour grade)
     Path("runtime/shaders/color_grade.comp").write_text(
         """#version 450
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -530,7 +555,6 @@ void main() {
         encoding="utf-8",
     )
 
-    # 3. runtime/vk_color.c
     vc = Path("runtime/vk_color.c")
     replace_once(
         vc,
@@ -561,7 +585,6 @@ void main() {
         '        {crop[0], crop[1]}, {crop[2], crop[3]}, {C.adj[0], C.adj[1], C.adj[2], C.adj[3]}, C.smaa};',
     )
 
-    # 4. runtime/ui/menu.cpp — add SMAA choice row right after TOTK_FXAA
     mp = Path("runtime/ui/menu.cpp")
     text = mp.read_text(encoding="utf-8")
     if '"TOTK_SMAA"' not in text:
@@ -587,7 +610,7 @@ def main() -> None:
     patch_vk_fg_cpp()
     patch_menu_scene_upscaler()
     patch_smaa()
-    print("Applied Linux NGX DLSS-G + supported-only DLSS menu + SMAA + default RTAO/RTGI patches.")
+    print("Applied Linux NGX DLSS-G + DLSS+FG scene follow + supported-only DLSS menu + SMAA + default RTAO/RTGI patches.")
 
 
 if __name__ == "__main__":

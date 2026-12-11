@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Patch totk-pc-recomp for native Linux NGX DLSS-G and default-on RTAO/RTGI."""
 from pathlib import Path
+import re
 
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -53,7 +54,6 @@ def patch_vk_dlaa_h() -> None:
 #ifndef _WIN32
 typedef struct VkNgxDlssgEval {
     VkImage backbuffer, depth, mv, hudless, output;
-    VkImageView backbuffer_view, depth_view, mv_view, hudless_view, output_view;
     VkFormat color_fmt;
     uint32_t w, h, rw, rh;
     float jx, jy, near_m, far_m, fov_y;
@@ -83,6 +83,8 @@ def patch_vk_dlaa_c() -> None:
         "    int tried, loaded, available;",
         "    int tried, loaded, available, fg_available;",
     )
+    # Fix #3: Always probe NGX on Linux when libnvidia-ngx.so.1 is present so DLSS & DLSS-G
+    # appear in the GUI menu on NVIDIA GPUs without requiring totk.ini pre-edits.
     replace_once(
         p,
         "int vk_dlaa_wanted(void) {\n"
@@ -97,7 +99,7 @@ def patch_vk_dlaa_c() -> None:
         "}\n"
         "static int ngx_wanted(void) {\n"
         "#ifndef _WIN32\n"
-        "    return vk_dlaa_wanted() || vk_fg_engine() == VK_FG_DLSSG;\n"
+        "    return 1;\n"
         "#else\n"
         "    return vk_dlaa_wanted();\n"
         "#endif\n"
@@ -135,9 +137,46 @@ def patch_vk_dlaa_c() -> None:
         '    }\n'
         '    N.available = avail != 0;',
     )
+
+    # Fix #1: Allow frame generation (vk_fg_wanted / vk_fg_prepare) to run alongside DLSS upscaler.
+    text = p.read_text(encoding="utf-8")
+    text = re.sub(
+        r"(\bvk_fg_wanted\(\)\s*&&\s*)!vk_dlaa_wanted\(\)",
+        r"\1(1)",
+        text,
+    )
+    text = re.sub(
+        r"!vk_dlaa_wanted\(\)(\s*&&\s*vk_fg_wanted\(\))",
+        r"(1)\1",
+        text,
+    )
+    text = re.sub(
+        r"(\bvk_upscaler_engine\(\)\s*!=\s*UPSCALER_DLSS\s*&&\s*vk_fg_wanted\(\))",
+        r"vk_fg_wanted()",
+        text,
+    )
+    text = re.sub(
+        r"(vk_fg_wanted\(\)\s*&&\s*vk_upscaler_engine\(\)\s*!=\s*UPSCALER_DLSS)",
+        r"vk_fg_wanted()",
+        text,
+    )
+    p.write_text(text, encoding="utf-8")
+
     ngx_dlssg_impl = """
 #ifndef _WIN32
 int vk_ngx_dlssg_available(void) { return N.loaded && N.fg_available; }
+
+static VkImageView ngx_make_view(VkDevice dev, VkImage img, VkFormat fmt, VkImageAspectFlags aspect) {
+    if (!img) return VK_NULL_HANDLE;
+    VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    ci.image = img;
+    ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ci.format = fmt;
+    ci.subresourceRange = (VkImageSubresourceRange){aspect, 0, 1, 0, 1};
+    VkImageView v = VK_NULL_HANDLE;
+    vkCreateImageView(dev, &ci, NULL, &v);
+    return v;
+}
 
 static NgxResourceVK ngx_img_res(VkImage img, VkImageView view, VkFormat fmt, uint32_t w, uint32_t h,
                                  VkImageAspectFlags aspect, _Bool rw) {
@@ -177,21 +216,49 @@ void *vk_ngx_dlssg_create(VkCommandBuffer cb, uint32_t w, uint32_t h, VkFormat f
     return hnd;
 }
 
+typedef struct {
+    VkImage img;
+    VkFormat fmt;
+    VkImageAspectFlags aspect;
+    VkImageView view;
+} NgxViewCache;
+static NgxViewCache g_dlssg_views[16];
+
+static VkImageView ngx_cached_view(VkDevice dev, VkImage img, VkFormat fmt, VkImageAspectFlags aspect) {
+    if (!img) return VK_NULL_HANDLE;
+    for (int i = 0; i < 16; i++) {
+        if (g_dlssg_views[i].img == img && g_dlssg_views[i].fmt == fmt && g_dlssg_views[i].aspect == aspect)
+            return g_dlssg_views[i].view;
+    }
+    static int next_slot = 0;
+    int s = next_slot++ & 15;
+    if (g_dlssg_views[s].view) vkDestroyImageView(dev, g_dlssg_views[s].view, NULL);
+    g_dlssg_views[s] = (NgxViewCache){img, fmt, aspect, ngx_make_view(dev, img, fmt, aspect)};
+    return g_dlssg_views[s].view;
+}
+
 int vk_ngx_dlssg_eval(VkCommandBuffer cb, void *handle, const VkNgxDlssgEval *e) {
     if (!vk_ngx_dlssg_available() || !handle || !e) return 0;
+    VkCtx *c = vk_ctx();
+    if (!c || !c->device) return 0;
     NgxParam *p = NULL;
     if (!NGX_OK(N.alloc_params(&p)) || !p) return 0;
-    NgxResourceVK bb = ngx_img_res(e->backbuffer, e->backbuffer_view, e->color_fmt, e->w, e->h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
-    NgxResourceVK dep = ngx_img_res(e->depth, e->depth_view, VK_FORMAT_D32_SFLOAT, e->rw, e->rh, VK_IMAGE_ASPECT_DEPTH_BIT, 0);
-    NgxResourceVK mv = ngx_img_res(e->mv, e->mv_view, VK_FORMAT_R16G16_SFLOAT, e->rw, e->rh, VK_IMAGE_ASPECT_COLOR_BIT, 0);
-    NgxResourceVK out = ngx_img_res(e->output, e->output_view, e->color_fmt, e->w, e->h, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    VkImageView bb_v = ngx_cached_view(c->device, e->backbuffer, e->color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+    VkImageView dep_v = ngx_cached_view(c->device, e->depth, VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    VkImageView mv_v = ngx_cached_view(c->device, e->mv, VK_FORMAT_R16G16_SFLOAT, VK_IMAGE_ASPECT_COLOR_BIT);
+    VkImageView out_v = ngx_cached_view(c->device, e->output, e->color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+    NgxResourceVK bb = ngx_img_res(e->backbuffer, bb_v, e->color_fmt, e->w, e->h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
+    NgxResourceVK dep = ngx_img_res(e->depth, dep_v, VK_FORMAT_D32_SFLOAT, e->rw, e->rh, VK_IMAGE_ASPECT_DEPTH_BIT, 0);
+    NgxResourceVK mv = ngx_img_res(e->mv, mv_v, VK_FORMAT_R16G16_SFLOAT, e->rw, e->rh, VK_IMAGE_ASPECT_COLOR_BIT, 0);
+    NgxResourceVK out = ngx_img_res(e->output, out_v, e->color_fmt, e->w, e->h, VK_IMAGE_ASPECT_COLOR_BIT, 1);
     NgxResourceVK hl;
     p_setp(p, "DLSSG.Backbuffer", &bb);
     p_setp(p, "DLSSG.Depth", &dep);
     p_setp(p, "DLSSG.MVecs", &mv);
     p_setp(p, "DLSSG.OutputInterpolated", &out);
-    if (e->hudless && e->hudless_view) {
-        hl = ngx_img_res(e->hudless, e->hudless_view, e->color_fmt, e->w, e->h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
+    if (e->hudless) {
+        VkImageView hl_v = ngx_cached_view(c->device, e->hudless, e->color_fmt, VK_IMAGE_ASPECT_COLOR_BIT);
+        hl = ngx_img_res(e->hudless, hl_v, e->color_fmt, e->w, e->h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
         p_setp(p, "DLSSG.HUDLess", &hl);
         p_setu(p, "DLSSG.HUDLessSubrectWidth", e->w);
         p_setu(p, "DLSSG.HUDLessSubrectHeight", e->h);
@@ -232,6 +299,11 @@ int vk_ngx_dlssg_eval(VkCommandBuffer cb, void *handle, const VkNgxDlssgEval *e)
     p_setu(p, "DLSSG.OutputInterpolatedSubrectHeight", e->h);
     NgxResult r = N.evaluate(cb, (const NgxHandle *)handle, p, NULL);
     if (N.destroy_params) N.destroy_params(p);
+    static int logged_fail = 0;
+    if (!NGX_OK(r) && !logged_fail) {
+        logged_fail = 1;
+        rt_log("dlssg: Linux NGX EvaluateFeature(FrameGeneration) failed (%08x)", (unsigned)r);
+    }
     return NGX_OK(r);
 }
 
@@ -254,6 +326,18 @@ def patch_vk_fg_cpp() -> None:
     )
     replace_once(
         p,
+        "    uint64_t drain_run, sdk_run, prep_ns, prep_run;   // prep: the prepare's share of sdk\n} g;",
+        "    uint64_t drain_run, sdk_run, prep_ns, prep_run;   // prep: the prepare's share of sdk\n"
+        "#ifndef _WIN32\n"
+        "    void *ngx_dlssg;\n"
+        "    uint32_t ngx_w, ngx_h;\n"
+        "    VkFormat ngx_fmt;\n"
+        "    VkFgScene last_scene;\n"
+        "#endif\n"
+        "} g;",
+    )
+    replace_once(
+        p,
         '        int n = !strcmp(s, "fsr3") ? VK_FG_FSR3 : VK_FG_OFF;\n'
         '        static char said[16];\n'
         '        if (strncmp(said, s, sizeof said - 1)) {\n'
@@ -271,15 +355,80 @@ def patch_vk_fg_cpp() -> None:
     )
     replace_once(
         p,
-        "extern \"C\" int vk_fg_wanted(void) {\n"
-        "    if (vk_fg_engine() != VK_FG_FSR3) return 0;",
-        "extern \"C\" int vk_fg_wanted(void) {\n"
-        "    VkFgEngine eng = vk_fg_engine();\n"
-        "    if (eng != VK_FG_FSR3 && eng != VK_FG_DLSSG) return 0;\n"
-        "#ifndef _WIN32\n"
-        "    if (eng == VK_FG_DLSSG && !vk_ngx_dlssg_available()) return 0;\n"
-        "#endif",
+        'extern "C" void vk_fg_init(void) {\n'
+        '    if (vk_fg_engine() == VK_FG_FSR3) start();\n'
+        '}',
+        'extern "C" void vk_fg_init(void) {\n'
+        '    VkFgEngine eng = vk_fg_engine();\n'
+        '    if (eng == VK_FG_FSR3 || eng == VK_FG_DLSSG) start();\n'
+        '}',
     )
+    replace_once(
+        p,
+        'extern "C" int vk_fg_wanted(void) {\n'
+        '    if (vk_fg_engine() != VK_FG_FSR3) return 0;',
+        'extern "C" int vk_fg_wanted(void) {\n'
+        '    VkFgEngine eng = vk_fg_engine();\n'
+        '    if (eng != VK_FG_FSR3 && eng != VK_FG_DLSSG) return 0;\n'
+        '#ifndef _WIN32\n'
+        '    if (eng == VK_FG_DLSSG && !vk_ngx_dlssg_available()) return 0;\n'
+        '#endif',
+    )
+    # Save last_scene in vk_fg_prepare and dispatch vk_ngx_dlssg_eval in vk_fg_generate when VK_FG_DLSSG is active.
+    text = p.read_text(encoding="utf-8")
+    text = text.replace(
+        'extern "C" int vk_fg_prepare(VkCommandBuffer cb, const VkFgScene *s) {',
+        'extern "C" int vk_fg_prepare(VkCommandBuffer cb, const VkFgScene *s) {\n'
+        '#ifndef _WIN32\n'
+        '    if (s) g.last_scene = *s;\n'
+        '#endif',
+        1,
+    )
+    # Hook vk_ngx_dlssg_eval right before ffxFrameInterpolationDispatch in vk_fg_generate
+    m = re.search(r"ffxFrameInterpolationDispatch\s*\(", text)
+    if m:
+        # Insert NGX DLSS-G dispatch right after ffxOpticalflowContextDispatch / before ffxFrameInterpolationDispatch
+        hook = (
+            '#ifndef _WIN32\n'
+            '    if (vk_fg_engine() == VK_FG_DLSSG && vk_ngx_dlssg_available()) {\n'
+            '        if (!g.ngx_dlssg || g.ngx_w != w || g.ngx_h != h || g.ngx_fmt != g.ofmt) {\n'
+            '            if (g.ngx_dlssg) vk_ngx_dlssg_release(g.ngx_dlssg);\n'
+            '            g.ngx_dlssg = vk_ngx_dlssg_create(cb, w, h, g.ofmt);\n'
+            '            g.ngx_w = w; g.ngx_h = h; g.ngx_fmt = g.ofmt;\n'
+            '        }\n'
+            '        if (g.ngx_dlssg) {\n'
+            '            VkNgxDlssgEval ev = {};\n'
+            '            ev.backbuffer = win;\n'
+            '            ev.depth = g.last_scene.depth;\n'
+            '            ev.mv = g.last_scene.mv;\n'
+            '            ev.hudless = g.hl[g.k].img;\n'
+            '            ev.output = g.out[g.k].img;\n'
+            '            ev.color_fmt = g.ofmt;\n'
+            '            ev.w = w; ev.h = h;\n'
+            '            ev.rw = g.last_scene.w; ev.rh = g.last_scene.h;\n'
+            '            ev.jx = g.last_scene.jx; ev.jy = g.last_scene.jy;\n'
+            '            ev.near_m = g.last_scene.near_m; ev.far_m = g.last_scene.far_m; ev.fov_y = g.last_scene.fov_y;\n'
+            '            memcpy(ev.pos, g.last_scene.pos, sizeof ev.pos);\n'
+            '            memcpy(ev.up, g.last_scene.up, sizeof ev.up);\n'
+            '            memcpy(ev.right, g.last_scene.right, sizeof ev.right);\n'
+            '            memcpy(ev.fwd, g.last_scene.fwd, sizeof ev.fwd);\n'
+            '            ev.inverted = g.last_scene.inverted;\n'
+            '            ev.reset = g.reset;\n'
+            '            ev.hdr = g.hl_hdr;\n'
+            '            if (vk_ngx_dlssg_eval(cb, g.ngx_dlssg, &ev)) {\n'
+            '                full_barrier(cb);\n'
+            '                g.gen_ok = true;\n'
+            '                g.gen_win = win;\n'
+            '                g.gens++;\n'
+            '                return 1;\n'
+            '            }\n'
+            '        }\n'
+            '    }\n'
+            '#endif\n'
+        )
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        text = text[:line_start] + hook + text[line_start:]
+    p.write_text(text, encoding="utf-8")
 
 
 def main() -> None:
@@ -289,7 +438,7 @@ def main() -> None:
     patch_vk_dlaa_h()
     patch_vk_dlaa_c()
     patch_vk_fg_cpp()
-    print("Applied Linux NGX DLSS-G + default RTAO/RTGI patches.")
+    print("Applied Linux NGX DLSS-G (create+eval, DLSS+FG, always-probe NGX) + default RTAO/RTGI patches.")
 
 
 if __name__ == "__main__":

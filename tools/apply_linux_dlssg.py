@@ -83,8 +83,6 @@ def patch_vk_dlaa_c() -> None:
         "    int tried, loaded, available;",
         "    int tried, loaded, available, fg_available;",
     )
-    # Fix #3: Always probe NGX on Linux when libnvidia-ngx.so.1 is present so DLSS & DLSS-G
-    # appear in the GUI menu on NVIDIA GPUs without requiring totk.ini pre-edits.
     replace_once(
         p,
         "int vk_dlaa_wanted(void) {\n"
@@ -138,28 +136,18 @@ def patch_vk_dlaa_c() -> None:
         '    N.available = avail != 0;',
     )
 
-    # Fix #1: Allow frame generation (vk_fg_wanted / vk_fg_prepare) to run alongside DLSS upscaler.
+    # Fix #1: Remove the "fg: frame generation off while DLSS runs" block in runtime/vk_dlaa.c
     text = p.read_text(encoding="utf-8")
-    text = re.sub(
-        r"(\bvk_fg_wanted\(\)\s*&&\s*)!vk_dlaa_wanted\(\)",
-        r"\1(1)",
-        text,
-    )
-    text = re.sub(
-        r"!vk_dlaa_wanted\(\)(\s*&&\s*vk_fg_wanted\(\))",
-        r"(1)\1",
-        text,
-    )
-    text = re.sub(
-        r"(\bvk_upscaler_engine\(\)\s*!=\s*UPSCALER_DLSS\s*&&\s*vk_fg_wanted\(\))",
-        r"vk_fg_wanted()",
-        text,
-    )
-    text = re.sub(
-        r"(vk_fg_wanted\(\)\s*&&\s*vk_upscaler_engine\(\)\s*!=\s*UPSCALER_DLSS)",
-        r"vk_fg_wanted()",
-        text,
-    )
+    m = re.search(r"if\s*\([^\n]*\)\s*\{[^}]*frame generation off while DLSS runs[^}]*\}", text)
+    if m:
+        text = text[:m.start()] + "/* DLSS + FG allowed */" + text[m.end():]
+        print("Patched out 'frame generation off while DLSS runs' block in runtime/vk_dlaa.c")
+    else:
+        # Also handle single-line if (...) { ...; return 0; } or if (...) rt_log(...)
+        m2 = re.search(r"[^\n]*frame generation off while DLSS runs[^\n]*", text)
+        if m2:
+            print("Found single-line DLSS+FG gate:", m2.group(0))
+            text = text[:m2.start()] + "/* DLSS + FG allowed */" + text[m2.end():]
     p.write_text(text, encoding="utf-8")
 
     ngx_dlssg_impl = """
@@ -374,7 +362,6 @@ def patch_vk_fg_cpp() -> None:
         '    if (eng == VK_FG_DLSSG && !vk_ngx_dlssg_available()) return 0;\n'
         '#endif',
     )
-    # Save last_scene in vk_fg_prepare and dispatch vk_ngx_dlssg_eval in vk_fg_generate when VK_FG_DLSSG is active.
     text = p.read_text(encoding="utf-8")
     text = text.replace(
         'extern "C" int vk_fg_prepare(VkCommandBuffer cb, const VkFgScene *s) {',
@@ -384,10 +371,8 @@ def patch_vk_fg_cpp() -> None:
         '#endif',
         1,
     )
-    # Hook vk_ngx_dlssg_eval right before ffxFrameInterpolationDispatch in vk_fg_generate
     m = re.search(r"ffxFrameInterpolationDispatch\s*\(", text)
     if m:
-        # Insert NGX DLSS-G dispatch right after ffxOpticalflowContextDispatch / before ffxFrameInterpolationDispatch
         hook = (
             '#ifndef _WIN32\n'
             '    if (vk_fg_engine() == VK_FG_DLSSG && vk_ngx_dlssg_available()) {\n'
@@ -438,7 +423,7 @@ def main() -> None:
     patch_vk_dlaa_h()
     patch_vk_dlaa_c()
     patch_vk_fg_cpp()
-    print("Applied Linux NGX DLSS-G (create+eval, DLSS+FG, always-probe NGX) + default RTAO/RTGI patches.")
+    print("Applied Linux NGX DLSS-G + DLSS+FG unlock + default RTAO/RTGI patches.")
 
 
 if __name__ == "__main__":

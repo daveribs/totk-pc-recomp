@@ -138,7 +138,6 @@ def patch_vk_dlaa_c() -> None:
 
     # Allow frame generation to follow the scene even when DLSS (UPSCALER_DLSS / dlaa) is active.
     text = p.read_text(encoding="utf-8")
-    # 1. Remove any "frame generation off while DLSS runs" block
     text = re.sub(
         r"if\s*\([^\n]*\)\s*\{[^}]*frame generation off while DLSS runs[^}]*\}",
         "/* DLSS + FG allowed */",
@@ -149,28 +148,30 @@ def patch_vk_dlaa_c() -> None:
         "/* DLSS + FG allowed */",
         text,
     )
-    # 2. In vk_dlaa_frame(), unlock fg_want / fg_follow when engine == UPSCALER_DLSS
-    #    (upstream sets fg = vk_fg_wanted() && !(on && eng == UPSCALER_DLSS) or similar)
-    idx = text.find("the scene is followed for frame generation")
-    if idx != -1:
-        start = max(0, idx - 1200)
-        window = text[start:idx + 200]
-        new_window = re.sub(
-            r"&&\s*!\(\s*[A-Za-z0-9_.]+\s*&&\s*[A-Za-z0-9_.]+\s*==\s*UPSCALER_DLSS\s*\)",
-            "",
-            window,
-        )
-        new_window = re.sub(
-            r"&&\s*[A-Za-z0-9_.]+\s*!=\s*UPSCALER_DLSS",
-            "",
-            new_window,
-        )
-        new_window = re.sub(
-            r"&&\s*!on\b",
-            "",
-            new_window,
-        )
-        text = text[:start] + new_window + text[idx + 200:]
+    # Match the format string: "dlaa: the scene is %sfollowed for frame generation"
+    idx = text.find("followed for frame generation")
+    if idx == -1:
+        raise RuntimeError("Could not find 'followed for frame generation' in runtime/vk_dlaa.c")
+    start = max(0, idx - 1200)
+    window = text[start:idx + 200]
+    new_window = window
+    for pat in [
+        r"&&\s*!\(\s*[A-Za-z0-9_.]+\s*&&\s*!\s*D\.fsr\s*\)",
+        r"&&\s*!\(\s*D\.on\s*&&\s*!\s*D\.fsr\s*\)",
+        r"&&\s*!\(\s*[A-Za-z0-9_.]+\s*&&\s*[A-Za-z0-9_.]+\s*==\s*UPSCALER_DLSS\s*\)",
+        r"&&\s*[A-Za-z0-9_.]+\s*!=\s*UPSCALER_DLSS",
+        r"&&\s*!dl_active\(\)",
+        r"&&\s*!D\.on\b",
+        r"&&\s*!on\b",
+        r"if\s*\(\s*D\.on\s*&&\s*!D\.fsr\s*\)\s*fg\s*=\s*0\s*;",
+        r"if\s*\(\s*on\s*&&\s*!D\.fsr\s*\)\s*fg\s*=\s*0\s*;",
+        r"if\s*\(\s*D\.on\s*\)\s*fg\s*=\s*0\s*;",
+        r"if\s*\(\s*on\s*\)\s*fg\s*=\s*0\s*;",
+    ]:
+        new_window = re.sub(pat, "", new_window)
+    if new_window == window:
+        raise RuntimeError(f"Did not match FG-with-DLSS guard near 'followed for frame generation':\n{window}")
+    text = text[:start] + new_window + text[idx + 200:]
     p.write_text(text, encoding="utf-8")
 
     ngx_dlssg_impl = """
